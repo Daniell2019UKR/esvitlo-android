@@ -53,8 +53,14 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class ThemeMode(val label: String) {
-    SYSTEM("Як у системі"), LIGHT("Світла"), DARK("Темна")
+internal enum class ThemeMode(val label: String) {
+    SYSTEM("Як у системі"), LIGHT("Світла"), DARK("Темна");
+
+    fun isDark(systemDark: Boolean) = this == DARK || this == SYSTEM && systemDark
+
+    companion object {
+        fun fromPreference(value: String?) = entries.find { it.name == value } ?: SYSTEM
+    }
 }
 private val locale = Locale.forLanguageTag("uk-UA")
 private val calendarLabel = DateTimeFormatter.ofPattern("dd-MM-yyyy", locale)
@@ -77,9 +83,8 @@ class MainActivity : ComponentActivity() {
         requestedPlace = intent.getStringExtra("place")
         val prefs = getSharedPreferences("esvitlo", MODE_PRIVATE)
         setContent {
-            var theme by remember { mutableStateOf(ThemeMode.entries.find { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM) }
-            val systemDark = isSystemInDarkTheme()
-            val dark = theme == ThemeMode.DARK || theme == ThemeMode.SYSTEM && systemDark
+            var theme by remember { mutableStateOf(ThemeMode.fromPreference(prefs.getString("theme", null))) }
+            val dark = theme.isDark(isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 val style = SystemBarStyle.auto(0x00ffffff, 0x00000000) { dark }
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
@@ -102,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExpressiveTheme(dark: Boolean, content: @Composable () -> Unit) {
+internal fun ExpressiveTheme(dark: Boolean, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val colors = when {
         Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(context)
@@ -613,9 +618,9 @@ private fun ScheduleScreen(
     } else if (picker == "changelog") {
         AlertDialog(onDismissRequest = { picker = null }, title = { Text("Що нового") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("• Чергу можна вибрати під час першого налаштування в будь-якому регіоні з графіком.")
-                Text("• Графік і налаштування зручніше читати зі збільшеним шрифтом.")
-                Text("• Якщо сервер просить зачекати, застосунок показує збережений графік і повторює перевірку пізніше.")
+                Text("• Меню локації віджета використовує тему застосунку.")
+                Text("• У списку видно регіон, чергу та поточну локацію віджета.")
+                Text("• Щоб застосувати новий вибір, натисніть «Зберегти».")
             } },
             confirmButton = { TextButton(onClick = { picker = null }) { Text("Закрити") } })
     } else if (picker == "reminder") {
