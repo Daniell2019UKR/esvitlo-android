@@ -3,9 +3,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="єСвітло" android:icon="@mipmap/ic_svitlo"
         android:usesCleartextTraffic="false" android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_data_extraction"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
-        <activity android:name=".WatchActivity" android:exported="true">
+        <activity android:name=".WatchActivity" android:exported="true" android:taskAffinity="${applicationId}.schedule">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

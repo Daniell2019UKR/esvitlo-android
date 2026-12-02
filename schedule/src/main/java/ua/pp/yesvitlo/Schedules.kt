@@ -42,7 +42,9 @@ data class Schedule(
             { it.substringAfter('.').toIntOrNull() ?: Int.MAX_VALUE }, { it })
     )
 }
-data class Download(val schedule: Schedule, val offline: Boolean)
+data class Download(val schedule: Schedule, val offline: Boolean, val retryAfterMillis: Long = 0)
+
+private class ScheduleRateLimited(val retryAfterMillis: Long) : IOException("HTTP 429")
 
 class ScheduleRepository(private val prefs: SharedPreferences) {
     private fun addressInput(region: String, city: String, street: String, house: String) =
@@ -69,9 +71,30 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
                 connection.outputStream.use { it.write(payload) }
             }
             val status = connection.responseCode
+            if (status == 429) {
+                val header = connection.getHeaderField("Retry-After")?.trim()
+                val retry = (header?.toLongOrNull() ?: header?.let {
+                    runCatching {
+                        java.time.ZonedDateTime.parse(it, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                            .toEpochSecond() - java.time.Instant.now().epochSecond
+                    }.getOrNull()
+                } ?: 60L).coerceIn(1, 3600)
+                throw ScheduleRateLimited(retry * 1000 + kotlin.random.Random.nextLong(250, 3001))
+            }
             if (status != 200 && status != 503) throw IOException("HTTP $status")
             val stream = if (status == 200) connection.inputStream else connection.errorStream
-            status to JSONObject((stream ?: throw IOException("Empty response")).bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val bytes = (stream ?: throw IOException("Empty response")).use {
+                val result = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = it.read(buffer)
+                    if (count < 0) break
+                    if (result.size() + count > 1_048_576) throw IOException("Response too large")
+                    result.write(buffer, 0, count)
+                }
+                result.toByteArray()
+            }
+            status to JSONObject(bytes.toString(Charsets.UTF_8))
         } finally {
             connection.disconnect()
         }
@@ -94,6 +117,10 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
     fun schedule(region: String): Download {
         require(region.matches(Regex("[a-z][a-z0-9-]{0,47}")))
         val key = "schedule:$region"
+        fun fallback() = cachedSchedule(region) ?: Schedule(emptyList(), null, true, emptySet(), null, true)
+        fun limited(wait: Long) = Download(fallback().copy(stale = true, noticeStale = true), false, wait)
+        val remaining = prefs.getLong("scheduleRetryUntil", 0) - System.currentTimeMillis()
+        if (remaining in 1..3_604_000) return limited(remaining)
         return try {
             val (status, json) = request("schedules?region=$region&include=previous")
             require(json.getString("region") == region)
@@ -106,8 +133,11 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
                 Download(schedule.copy(days = saved?.days.orEmpty(), updated = saved?.updated, stale = true,
                     previousDays = saved?.previousDays.orEmpty()), false)
             }
+        } catch (error: ScheduleRateLimited) {
+            prefs.edit().putLong("scheduleRetryUntil", System.currentTimeMillis() + error.retryAfterMillis).apply()
+            limited(error.retryAfterMillis)
         } catch (_: Exception) {
-            Download(cachedSchedule(region) ?: Schedule(emptyList(), null, true, emptySet(), null, true), true)
+            Download(fallback(), true)
         }
     }
 }

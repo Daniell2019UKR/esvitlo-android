@@ -42,16 +42,7 @@ internal fun AllQueuesScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(regionName, style = MaterialTheme.typography.titleLarge)
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            listOf("Сьогодні", "Завтра").forEachIndexed { index, label ->
-                                SegmentedButton(
-                                    selected = tomorrow == (index == 1),
-                                    onClick = { onDayChange(index == 1) },
-                                    shape = SegmentedButtonDefaults.itemShape(index, 2),
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
+                        ScheduleDayPicker(tomorrow, onDayChange)
                         Text("$date · Час київський", style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant)
                         if (cached && day != null) {

@@ -3,12 +3,14 @@ package ua.pp.yesvitlo
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.Dispatchers
@@ -18,12 +20,12 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PlaceEditor(place: Place, regions: List<Region>, repository: ScheduleRepository,
                          onClose: () -> Unit, onSave: (Place) -> Unit, onDelete: (() -> Unit)?) {
-    var draft by remember(place) { mutableStateOf(place) }
+    var draft by rememberSaveable(place) { mutableStateOf(place) }
     var menu by remember { mutableStateOf("") }
     var queues by remember { mutableStateOf(emptyList<String>()) }
     var loading by remember { mutableStateOf(true) }
-    var outage by remember(place) { mutableStateOf(place.outageMinutes?.reminderSettingText().orEmpty()) }
-    var restoration by remember(place) { mutableStateOf(place.restorationMinutes?.reminderSettingText().orEmpty()) }
+    var outage by rememberSaveable(place) { mutableStateOf(place.outageMinutes?.reminderSettingText().orEmpty()) }
+    var restoration by rememberSaveable(place) { mutableStateOf(place.restorationMinutes?.reminderSettingText().orEmpty()) }
     val provider = regions.find { it.code == draft.region }
     val addressComplete = draft.address?.complete == true
     LaunchedEffect(draft.region) {
@@ -60,9 +62,10 @@ internal fun PlaceEditor(place: Place, regions: List<Region>, repository: Schedu
                     draft = it
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(draft.alerts, role = Role.Switch,
+                onValueChange = { draft = draft.copy(alerts = it) }), verticalAlignment = Alignment.CenterVertically) {
                 Text("Сповіщення", Modifier.weight(1f))
-                Switch(draft.alerts, { draft = draft.copy(alerts = it) })
+                Switch(draft.alerts, onCheckedChange = null)
             }
             ReminderMinutesField(outage, { outage = it }, "До відключення, хв")
             Spacer(Modifier.height(8.dp))

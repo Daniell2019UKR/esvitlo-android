@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -174,7 +176,7 @@ private fun ScheduleScreen(
     var onboarding by rememberSaveable { mutableStateOf(!prefs.getBoolean("setupComplete", prefs.contains("queue:$initialRegion"))) }
     var places by remember { mutableStateOf(prefs.places()) }
     var activePlace by rememberSaveable { mutableStateOf(prefs.getString("activePlace", "home")) }
-    var editingPlace by remember { mutableStateOf<Place?>(null) }
+    var editingPlace by rememberSaveable { mutableStateOf<Place?>(null) }
     var placeSchedules by remember { mutableStateOf(emptyMap<String, Schedule>()) }
     fun selectPlace(place: Place) {
         activePlace = place.id
@@ -266,17 +268,21 @@ private fun ScheduleScreen(
                 if (!onboarding) download?.let { applyDownload(context, region, it) }
                 loading = false
                 manualRefresh = false
+                var retryAfter = download?.retryAfterMillis ?: 0L
                 if (!onboarding) {
                     val schedules = mutableMapOf<String, Schedule>()
                     download?.let { schedules[region] = it.schedule }
                     for (code in monitoredRegions.filter { it != region }) {
+                        if (retryAfter > 0) break
                         val nearby = withContext(Dispatchers.IO) { repository.schedule(code) }
+                        retryAfter = nearby.retryAfterMillis
                         schedules[code] = nearby.schedule
                         applyDownload(context, code, nearby)
                     }
                     placeSchedules = schedules
                 }
-                delay((syncSeconds * 1000L - (android.os.SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(1_000L))
+                val interval = syncSeconds * 1000L - (android.os.SystemClock.elapsedRealtime() - startedAt)
+                delay(maxOf(interval + kotlin.random.Random.nextLong(0, 3_001), retryAfter, 1_000L))
             }
         }
     }
@@ -364,7 +370,7 @@ private fun ScheduleScreen(
                         Text(if (onboarding && !regionChosen) "Обрати регіон" else "Регіон · $regionName")
                     }
                     if (regions.isEmpty()) TextButton(onClick = { refresh++ }) { Text("Повторити завантаження регіонів") }
-                    if (onboarding && regionChosen && regions.any { it.code == region && it.addressLookup }) {
+                    if (onboarding && regionChosen) {
                         OutlinedButton(onClick = { picker = "group" }, modifier = Modifier.fillMaxWidth(),
                             enabled = groups.isNotEmpty()) {
                             Text(group?.let { "Черга · $it" } ?: "Обрати чергу")
@@ -390,9 +396,11 @@ private fun ScheduleScreen(
                         Text("Інтервал діє у відкритому застосунку. Фонові перевірки Android планує окремо.",
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(notifications, role = Role.Switch, onValueChange = toggleNotifications),
+                        verticalAlignment = Alignment.CenterVertically) {
                         Text("Сповіщення про зміни графіка та попередження", Modifier.weight(1f).padding(end = 12.dp))
-                        Switch(checked = notifications, onCheckedChange = toggleNotifications)
+                        Switch(checked = notifications, onCheckedChange = null)
                     }
                     if (notificationHint) TextButton(onClick = {
                         context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -457,12 +465,19 @@ private fun ScheduleScreen(
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.ic_svitlo_mark), null, Modifier.size(28.dp), tint = colors.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("єСвітло", style = MaterialTheme.typography.titleLarge, color = colors.primary,
-                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Button(onClick = refreshSchedule, enabled = !loading) { Text("↻  Оновити") }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val stacked = maxWidth / LocalDensity.current.fontScale < 270.dp
+                        if (stacked) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ScheduleBrand()
+                                Button(onClick = refreshSchedule, enabled = !loading) { Text("Оновити") }
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ScheduleBrand(Modifier.weight(1f))
+                                Button(onClick = refreshSchedule, enabled = !loading) { Text("↻  Оновити") }
+                            }
+                        }
                     }
                     Text(regionName, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                     if (places.size > 1) {
@@ -490,15 +505,10 @@ private fun ScheduleScreen(
                     }
                     Surface(shape = RoundedCornerShape(32.dp), color = colors.surfaceContainer) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                listOf("Сьогодні", "Завтра").forEachIndexed { index, label ->
-                                    SegmentedButton(
-                                        selected = tomorrow == (index == 1), onClick = { tomorrow = index == 1 },
-                                        shape = SegmentedButtonDefaults.itemShape(index, 2), label = { Text(label) }
-                                    )
-                                }
-                            }
+                            ScheduleDayPicker(tomorrow) { tomorrow = it }
                             Text(date.format(calendarLabel), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if ((download?.retryAfterMillis ?: 0) > 0)
+                                Text("Сервер просить зачекати. Повторимо перевірку автоматично.", color = colors.onSurfaceVariant)
                             if (cached && intervals != null) Text("Збережений графік · актуальність не підтверджено", color = colors.onSurfaceVariant)
                             if (intervals == null) {
                                 Text(when {
@@ -603,8 +613,9 @@ private fun ScheduleScreen(
     } else if (picker == "changelog") {
         AlertDialog(onDismissRequest = { picker = null }, title = { Text("Що нового") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("• Адресу можна додати вже під час першого налаштування або в редакторі локації.")
-                Text("• Можна вибрати кілька нагадувань до відключення та відновлення світла.")
+                Text("• Чергу можна вибрати під час першого налаштування в будь-якому регіоні з графіком.")
+                Text("• Графік і налаштування зручніше читати зі збільшеним шрифтом.")
+                Text("• Якщо сервер просить зачекати, застосунок показує збережений графік і повторює перевірку пізніше.")
             } },
             confirmButton = { TextButton(onClick = { picker = null }) { Text("Закрити") } })
     } else if (picker == "reminder") {
@@ -684,6 +695,43 @@ private fun ScheduleScreen(
 }
 
 @Composable
+private fun ScheduleBrand(modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val accent = MaterialTheme.colorScheme.primary
+        Icon(painterResource(R.drawable.ic_svitlo_mark), null, Modifier.size(28.dp), tint = accent)
+        Text("єСвітло", style = MaterialTheme.typography.titleLarge, color = accent, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun ScheduleDayPicker(tomorrow: Boolean, onDayChange: (Boolean) -> Unit) {
+    val labels = listOf("Сьогодні", "Завтра")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth / LocalDensity.current.fontScale < 210.dp) {
+            Column(Modifier.selectableGroup()) {
+                labels.forEachIndexed { index, label ->
+                    val selected = tomorrow == (index == 1)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(selected, role = Role.RadioButton, onClick = { onDayChange(index == 1) }),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected, onClick = null)
+                        Text(label, Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        } else {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                labels.forEachIndexed { index, label ->
+                    SegmentedButton(selected = tomorrow == (index == 1), onClick = { onDayChange(index == 1) },
+                        shape = SegmentedButtonDefaults.itemShape(index, 2), label = { Text(label) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun OperatorNotice(message: String, stale: Boolean) {
     var expanded by rememberSaveable(message) { mutableStateOf(false) }
     var truncated by remember(message) { mutableStateOf(false) }
@@ -733,11 +781,12 @@ private fun IntervalRow(interval: Interval, current: Boolean, previousPower: Pow
         Power.OFF -> "Відключення"
         Power.UNKNOWN -> "Немає даних"
     }
-    Row(Modifier.fillMaxWidth()
+    BoxWithConstraints(Modifier.fillMaxWidth()
         .background(if (current) colors.secondaryContainer else Color.Transparent, shape)
         .then(if (change != null) Modifier.border(1.dp, outline, shape) else Modifier)
-        .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        .padding(horizontal = 12.dp, vertical = 10.dp)) {
+        val stacked = maxWidth / LocalDensity.current.fontScale < 200.dp
+        val details: @Composable (Modifier) -> Unit = { modifier -> Column(modifier) {
             Text("${clock(interval.start)} – ${clock(interval.end)}",
                 color = when (interval.power) {
                     Power.ON -> MaterialTheme.colorScheme.primary
@@ -747,9 +796,19 @@ private fun IntervalRow(interval: Interval, current: Boolean, previousPower: Pow
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(if (current) "$label · зараз" else label, style = MaterialTheme.typography.bodySmall)
             if (change != null) Text(change, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        } }
+        val duration: @Composable () -> Unit = {
+            Text(formatDuration(interval.end - interval.start), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium)
         }
-        Text(formatDuration(interval.end - interval.start), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium)
+        if (stacked) {
+            Column { details(Modifier); duration() }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                details(Modifier.weight(1f))
+                duration()
+            }
+        }
     }
 }
 

@@ -103,8 +103,12 @@ private fun WatchSchedule(
         val code = requestedRegion ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             loading = true
-            download = withContext(Dispatchers.IO) { repository.schedule(code) }
-            loading = false
+            do {
+                val result = withContext(Dispatchers.IO) { repository.schedule(code) }
+                download = result
+                loading = false
+                if (result.retryAfterMillis > 0) delay(result.retryAfterMillis)
+            } while (result.retryAfterMillis > 0)
         }
     }
     val schedule = download?.schedule
@@ -176,6 +180,7 @@ private fun WatchSchedule(
                         if (intervals == null) item {
                             WatchMessage(when {
                                 loading -> "Завантажуємо графік…"
+                                (download?.retryAfterMillis ?: 0) > 0 -> "Сервер просить зачекати"
                                 download?.offline == true -> "Немає зв’язку"
                                 else -> "Графік ще недоступний"
                             })

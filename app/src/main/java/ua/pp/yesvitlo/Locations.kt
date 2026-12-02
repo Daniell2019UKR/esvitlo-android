@@ -6,9 +6,9 @@ import org.json.JSONObject
 
 internal data class Place(val id: String, val name: String, val region: String, val queue: String?, val alerts: Boolean,
                           val outageMinutes: List<Int>? = null, val restorationMinutes: List<Int>? = null,
-                          val address: PlaceAddress? = null)
+                          val address: PlaceAddress? = null) : java.io.Serializable
 
-internal data class PlaceAddress(val city: String = "", val street: String = "", val house: String = "") {
+internal data class PlaceAddress(val city: String = "", val street: String = "", val house: String = "") : java.io.Serializable {
     val complete get() = city.isNotBlank() && street.isNotBlank() && house.isNotBlank()
     val empty get() = city.isBlank() && street.isBlank() && house.isBlank()
     fun trimmed() = PlaceAddress(city.trim(), street.trim(), house.trim())

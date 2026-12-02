@@ -51,6 +51,10 @@ private fun openApp(context: Context) = PendingIntent.getActivity(context, 0,
 
 @Synchronized
 fun applyDownload(context: Context, region: String, download: Download) {
+    if (download.retryAfterMillis > 0) {
+        updateWidgets(context, download, region)
+        return
+    }
     val prefs = context.settings()
     val schedule = download.schedule
     prefs.edit().putString("widgetChecked:$region",
