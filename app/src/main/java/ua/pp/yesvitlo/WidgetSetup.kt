@@ -6,9 +6,7 @@ import android.content.Intent
 import android.content.ComponentName
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +30,7 @@ import androidx.compose.ui.unit.dp
 class WidgetSetup : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prepareAppWindow()
         setResult(Activity.RESULT_CANCELED)
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID ||
@@ -45,16 +44,13 @@ class WidgetSetup : ComponentActivity() {
         val theme = ThemeMode.fromPreference(prefs.getString("theme", null))
         setContent {
             val dark = theme.isDark(isSystemInDarkTheme())
-            LaunchedEffect(dark) {
-                val style = SystemBarStyle.auto(0x00ffffff, 0x00000000) { dark }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SideEffect { applySystemBarTheme(dark) }
             ExpressiveTheme(dark) {
                 var selectedId by rememberSaveable(id) { mutableStateOf(prefs.widgetPlace(id)?.id) }
                 val selected = places.find { it.id == selectedId }
                 val colors = MaterialTheme.colorScheme
-                Scaffold(containerColor = colors.surface) { insets ->
-                    Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
+                Scaffold(containerColor = colors.surface, contentWindowInsets = WindowInsets.safeDrawing) { insets ->
+                    Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
                         Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(20.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -23,7 +23,7 @@ internal fun AllQueuesScreen(
     onDayChange: (Boolean) -> Unit, onBack: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Scaffold(topBar = {
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing, topBar = {
         TopAppBar(
             title = { Text("Усі черги регіону") },
             navigationIcon = {
@@ -33,7 +33,7 @@ internal fun AllQueuesScreen(
             }
         )
     }) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),

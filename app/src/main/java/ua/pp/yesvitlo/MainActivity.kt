@@ -7,10 +7,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.SystemBarStyle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -80,15 +84,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prepareAppWindow()
         requestedPlace = intent.getStringExtra("place")
         val prefs = getSharedPreferences("esvitlo", MODE_PRIVATE)
         setContent {
             var theme by remember { mutableStateOf(ThemeMode.fromPreference(prefs.getString("theme", null))) }
             val dark = theme.isDark(isSystemInDarkTheme())
-            LaunchedEffect(dark) {
-                val style = SystemBarStyle.auto(0x00ffffff, 0x00000000) { dark }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+            SideEffect { applySystemBarTheme(dark) }
             ExpressiveTheme(dark) {
                 ScheduleScreen(
                     requestedPlace = requestedPlace, clearRequestedPlace = { requestedPlace = null },
@@ -211,7 +213,10 @@ private fun ScheduleScreen(
     var syncSeconds by remember {
         mutableIntStateOf(prefs.getInt("syncSeconds", 30).takeIf { it in syncOptions } ?: 30)
     }
-    BackHandler(settings && !onboarding) { settings = false }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    BackHandler(settings && !onboarding) {
+        if (settingsPage != null) settingsPage = null else settings = false
+    }
     BackHandler(allQueues) { allQueues = false }
     var notifications by remember { mutableStateOf(prefs.getBoolean(notificationSetting, false)) }
     var setupAddressFields by rememberSaveable(region) { mutableStateOf(arrayListOf<String>()) }
@@ -307,7 +312,7 @@ private fun ScheduleScreen(
 
     val colors = MaterialTheme.colorScheme
     val scheduleScroll = rememberScrollState()
-    val settingsScroll = rememberScrollState()
+    val onboardingScroll = rememberScrollState()
     val pullState = rememberPullToRefreshState()
     val refreshSchedule: () -> Unit = {
         if (!loading) {
@@ -334,116 +339,84 @@ private fun ScheduleScreen(
         )
         return
     }
-    Scaffold(containerColor = colors.surface, bottomBar = {
-        if (!onboarding) NavigationBar {
-            NavigationBarItem(selected = !settings, onClick = { settings = false },
-                icon = { Text("▤", style = MaterialTheme.typography.titleLarge) }, label = { Text("Графік") })
-            NavigationBarItem(selected = settings, onClick = { settings = true },
-                icon = { Text("⚙", style = MaterialTheme.typography.titleLarge) }, label = { Text("Параметри") })
+    Scaffold(
+        containerColor = colors.surface,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            if (settings && !onboarding) AnimatedContent(
+                targetState = settingsPage,
+                transitionSpec = { fadeIn(tween(160, delayMillis = 40)) togetherWith fadeOut(tween(95)) },
+                label = "Settings title"
+            ) { page ->
+                TopAppBar(
+                    title = { Text(page?.label ?: "Параметри") },
+                    navigationIcon = {
+                        if (page != null) IconButton(onClick = { settingsPage = null }) {
+                            Icon(painterResource(R.drawable.ic_queue_back), "Назад")
+                        }
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (!onboarding) NavigationBar {
+                NavigationBarItem(selected = !settings, onClick = { settings = false; settingsPage = null },
+                    icon = { Icon(painterResource(R.drawable.ic_schedule_nav), null) }, label = { Text("Графік") })
+                NavigationBarItem(selected = settings, onClick = { settings = true; settingsPage = null },
+                    icon = { Icon(painterResource(R.drawable.ic_settings_nav), null) }, label = { Text("Параметри") })
+            }
         }
-    }) { insets ->
+    ) { insets ->
         val scheduleVisible = !settings && !onboarding
         val pullModifier = if (scheduleVisible) Modifier.pullToRefresh(
             isRefreshing = manualRefresh, state = pullState, onRefresh = refreshSchedule
         ) else Modifier
-        Box(Modifier.fillMaxSize().padding(insets).then(pullModifier), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).then(pullModifier), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()
-                .verticalScroll(if (settings || onboarding) settingsScroll else scheduleScroll).padding(horizontal = 20.dp, vertical = 16.dp),
+                .then(if (settings && !onboarding) Modifier else Modifier
+                    .verticalScroll(if (onboarding) onboardingScroll else scheduleScroll)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (onboarding || settings) {
-                    Text(if (onboarding) "Налаштуймо єСвітло" else "Параметри",
-                        style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    if (onboarding) Text("Оберіть регіон і чергу. За бажанням додайте адресу для пошуку черги.")
-                    if (!onboarding) {
-                        Text("Мої локації", style = MaterialTheme.typography.titleLarge)
-                        for (place in places) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { selectPlace(place) }, modifier = Modifier.weight(1f)) {
-                                    Column {
-                                        Text((if (place.id == activePlace) "✓ " else "") + place.name)
-                                        place.address?.let { Text(it.toString(), style = MaterialTheme.typography.bodySmall) }
-                                    }
-                                }
-                                TextButton(onClick = { editingPlace = place }) { Text("Змінити") }
-                            }
-                        }
-                        FilledTonalButton(onClick = {
-                            editingPlace = Place(java.util.UUID.randomUUID().toString(), "", region, null, false)
-                        }) { Text("Додати локацію") }
-                    }
-                    if (onboarding) FilledTonalButton(onClick = { picker = "region" }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (onboarding && !regionChosen) "Обрати регіон" else "Регіон · $regionName")
-                    }
-                    if (regions.isEmpty()) TextButton(onClick = { refresh++ }) { Text("Повторити завантаження регіонів") }
-                    if (onboarding && regionChosen) {
-                        OutlinedButton(onClick = { picker = "group" }, modifier = Modifier.fillMaxWidth(),
-                            enabled = groups.isNotEmpty()) {
-                            Text(group?.let { "Черга · $it" } ?: "Обрати чергу")
-                        }
-                        if (onboarding && loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (onboarding && !loading && groups.isEmpty()) {
-                            Text("Черги поки недоступні. Їх можна вибрати в параметрах пізніше.")
-                            TextButton(onClick = { refresh++ }) { Text("Повторити") }
-                        }
-                    }
-                    if (!onboarding) {
-                        OutlinedButton(onClick = { picker = "theme" }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Тема · ${theme.label}  ›")
-                        }
-                        if (BuildConfig.GITHUB_UPDATES) {
-                            OutlinedButton(onClick = { checkUpdate(true) }, enabled = !updateBusy,
-                                modifier = Modifier.fillMaxWidth()) { Text("Перевірити оновлення застосунку") }
-                        }
-                        if (updateStatus.isNotEmpty()) Text(updateStatus)
-                        OutlinedButton(onClick = { picker = "sync" }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Частота синхронізації · ${syncLabel(syncSeconds)}  ›")
-                        }
-                        Text("Інтервал діє у відкритому застосунку. Фонові перевірки Android планує окремо.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(notifications, role = Role.Switch, onValueChange = toggleNotifications),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Сповіщення про зміни графіка та попередження", Modifier.weight(1f).padding(end = 12.dp))
-                        Switch(checked = notifications, onCheckedChange = null)
-                    }
-                    if (notificationHint) TextButton(onClick = {
-                        context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-                    }) { Text("Дозволити сповіщення в налаштуваннях Android") }
-                    if (onboarding && regionChosen && regions.any { it.code == region && it.addressLookup }) {
-                        key(region) {
-                            PlaceAddressFields(Place("home", "Дім", region, group, notifications,
-                                address = setupAddress),
-                                regions.find { it.code == region }, repository, groups) { draft ->
-                                group = draft.queue
-                                val address = draft.address ?: PlaceAddress()
-                                setupAddressFields = arrayListOf(address.city, address.street, address.house)
-                            }
-                        }
-                    }
-                    if (!onboarding) {
-                        OutlinedButton(onClick = { picker = "reminder" }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Нагадування про світло")
-                        }
-                        val alarms = context.getSystemService(android.app.AlarmManager::class.java)
-                        if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms() &&
-                            places.any { prefs.hasReminders(it) }) TextButton(onClick = {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                Uri.parse("package:${context.packageName}")))
-                        }) { Text("Дозволити точний час нагадувань") }
-                        Text("Типи сповіщень", style = MaterialTheme.typography.titleMedium)
-                        for (type in NotificationType.entries) {
-                            if (!BuildConfig.GITHUB_UPDATES && type == NotificationType.APP_UPDATE) continue
-                            OutlinedButton(onClick = { notificationType = type }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                    Text(type.label)
-                                    Text(notificationModes.getValue(type).label, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
                     if (onboarding) {
+                        Text("Налаштуймо єСвітло", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                        Text("Оберіть регіон і чергу. За бажанням додайте адресу для пошуку черги.")
+                        FilledTonalButton(onClick = { picker = "region" }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (!regionChosen) "Обрати регіон" else "Регіон · $regionName")
+                        }
+                        if (regions.isEmpty()) TextButton(onClick = { refresh++ }) { Text("Повторити завантаження регіонів") }
+                        if (regionChosen) {
+                            OutlinedButton(onClick = { picker = "group" }, modifier = Modifier.fillMaxWidth(),
+                                enabled = groups.isNotEmpty()) {
+                                Text(group?.let { "Черга · $it" } ?: "Обрати чергу")
+                            }
+                            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (!loading && groups.isEmpty()) {
+                                Text("Черги поки недоступні. Їх можна вибрати в параметрах пізніше.")
+                                TextButton(onClick = { refresh++ }) { Text("Повторити") }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(notifications, role = Role.Switch, onValueChange = toggleNotifications),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Сповіщення про зміни графіка та попередження", Modifier.weight(1f).padding(end = 12.dp))
+                            Switch(checked = notifications, onCheckedChange = null)
+                        }
+                        if (notificationHint) TextButton(onClick = {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        }) { Text("Дозволити сповіщення в налаштуваннях Android") }
+                        if (regionChosen && regions.any { it.code == region && it.addressLookup }) {
+                            key(region) {
+                                PlaceAddressFields(Place("home", "Дім", region, group, notifications,
+                                    address = setupAddress),
+                                    regions.find { it.code == region }, repository, groups) { draft ->
+                                    group = draft.queue
+                                    val address = draft.address ?: PlaceAddress()
+                                    setupAddressFields = arrayListOf(address.city, address.street, address.house)
+                                }
+                            }
+                        }
                         Button(onClick = {
                             val home = Place("home", "Дім", region, group, notifications,
                                 address = setupAddress?.trimmed()?.takeIf { it.complete })
@@ -456,18 +429,120 @@ private fun ScheduleScreen(
                                 (group != null || setupAddress?.complete == true || !loading && groups.isEmpty())) {
                             Text(if (group != null || !regionChosen) "Почати" else "Продовжити без черги")
                         }
-                    } else {
-                        HorizontalDivider()
-                        regions.find { it.code == region }?.source?.let { source ->
-                            TextButton(onClick = { openLink(source) }) { Text("Сайт оператора ↗") }
+                    } else AnimatedContent(
+                        targetState = settingsPage,
+                        transitionSpec = {
+                            val direction = if (targetState == null) -1 else 1
+                            (fadeIn(tween(180, delayMillis = 45)) +
+                                slideInVertically(tween(225)) { direction * (it / 24).coerceAtMost(18) })
+                                .togetherWith(fadeOut(tween(95))).using(null)
+                        },
+                        label = "Settings page",
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            when (page) {
+                                null -> {
+                                    SettingsGroup {
+                                        for (page in SettingsPage.entries) {
+                                            if (page != SettingsPage.entries.first()) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                            SettingsRow(page.label, page.summary, page.icon, R.drawable.ic_settings_next) {
+                                                settingsPage = page
+                                            }
+                                        }
+                                    }
+                                }
+                                SettingsPage.LOCATIONS -> {
+                                    if (places.isNotEmpty()) SettingsGroup {
+                                        places.forEachIndexed { index, place ->
+                                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                            val name = regions.find { it.code == place.region }?.name ?: place.region
+                                            val queue = place.queue?.let { "Черга $it" } ?: "Чергу не вибрано"
+                                            val summary = listOfNotNull(name, queue, place.address?.toString()).joinToString(" · ")
+                                            SettingsRow(
+                                                place.name, if (place.id == activePlace) "Активна локація · $summary" else summary,
+                                                R.drawable.ic_settings_location,
+                                                trailing = R.drawable.ic_settings_edit,
+                                                edit = { editingPlace = place }
+                                            ) { selectPlace(place) }
+                                        }
+                                    }
+                                    FilledTonalButton(onClick = {
+                                        editingPlace = Place(java.util.UUID.randomUUID().toString(), "", region, null, false)
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("Додати локацію") }
+                                    SettingsGroup {
+                                        SettingsRow("Нагадування", "Час до відключення та відновлення", trailing = R.drawable.ic_settings_next) { picker = "reminder" }
+                                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                        SettingsRow("Частота синхронізації", syncLabel(syncSeconds), trailing = R.drawable.ic_settings_next) { picker = "sync" }
+                                    }
+                                    Text("Інтервал діє у відкритому застосунку. Фонові перевірки Android планує окремо.",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                val alarms = context.getSystemService(android.app.AlarmManager::class.java)
+                                if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms() &&
+                                    places.any { prefs.hasReminders(it) }) TextButton(onClick = {
+                                    context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                        Uri.parse("package:${context.packageName}")))
+                                }) { Text("Дозволити точний час нагадувань") }
+                                }
+                                SettingsPage.NOTIFICATIONS -> {
+                                    SettingsGroup {
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                            .toggleable(notifications, role = Role.Switch, onValueChange = toggleNotifications)
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Дозволити сповіщення", Modifier.weight(1f).padding(end = 12.dp))
+                                            Switch(checked = notifications, onCheckedChange = null)
+                                        }
+                                    }
+                                    if (notificationHint) TextButton(onClick = {
+                                        context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                    }) { Text("Відкрити налаштування сповіщень Android") }
+                                    else if (!notifications) Text("Сповіщення вимкнено. Нижче можна вибрати режим для кожного типу.",
+                                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                                    for ((section, types) in notificationSections) {
+                                        val visible = types.filter { BuildConfig.GITHUB_UPDATES || it != NotificationType.APP_UPDATE }
+                                        if (visible.isEmpty()) continue
+                                        Text(section, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+                                        SettingsGroup {
+                                            visible.forEachIndexed { index, type ->
+                                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                                SettingsRow(type.label, notificationModes.getValue(type).label,
+                                                    trailing = R.drawable.ic_settings_next) { notificationType = type }
+                                            }
+                                        }
+                                    }
+                                }
+                                SettingsPage.ABOUT -> {
+                                    SettingsGroup {
+                                        SettingsRow("Тема застосунку", theme.label, trailing = R.drawable.ic_settings_next) { picker = "theme" }
+                                        if (BuildConfig.GITHUB_UPDATES) {
+                                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                            SettingsRow("Перевірити оновлення застосунку", enabled = !updateBusy) { checkUpdate(true) }
+                                        }
+                                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                        SettingsRow("Що нового", trailing = R.drawable.ic_settings_next) { picker = "changelog" }
+                                    }
+                                    if (updateStatus.isNotEmpty()) Text(updateStatus)
+                                    SettingsGroup {
+                                        regions.find { it.code == region }?.source?.let { source ->
+                                            SettingsRow("Сайт оператора", trailing = R.drawable.ic_settings_external) { openLink(source) }
+                                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                        }
+                                        SettingsRow("Сайт єСвітло", trailing = R.drawable.ic_settings_external) { openLink("https://yesvitlo.pp.ua/") }
+                                        SettingsRow("Telegram-бот", trailing = R.drawable.ic_settings_external) { openLink("https://t.me/dtekschedule_bot") }
+                                        SettingsRow("GitHub застосунку", trailing = R.drawable.ic_settings_external) { openLink("https://github.com/Daniell2019UKR/esvitlo-android") }
+                                        SettingsRow("Політика конфіденційності", trailing = R.drawable.ic_settings_external) { openLink("https://yesvitlo.pp.ua/privacy.html") }
+                                    }
+                                    Text("Версія ${BuildConfig.VERSION_NAME} · збірка ${BuildConfig.VERSION_CODE}",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
                         }
-                        TextButton(onClick = { openLink("https://github.com/Daniell2019UKR/esvitlo-android") }) { Text("GitHub застосунку ↗") }
-                        TextButton(onClick = { openLink("https://t.me/dtekschedule_bot") }) { Text("Telegram-бот ↗") }
-                        TextButton(onClick = { openLink("https://yesvitlo.pp.ua/") }) { Text("Сайт єСвітло ↗") }
-                        TextButton(onClick = { openLink("https://yesvitlo.pp.ua/privacy.html") }) { Text("Політика конфіденційності ↗") }
-                        TextButton(onClick = { picker = "changelog" }) { Text("Що нового") }
-                        Text("Версія ${BuildConfig.VERSION_NAME} · збірка ${BuildConfig.VERSION_CODE}",
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -618,9 +693,9 @@ private fun ScheduleScreen(
     } else if (picker == "changelog") {
         AlertDialog(onDismissRequest = { picker = null }, title = { Text("Що нового") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("• Меню локації віджета використовує тему застосунку.")
-                Text("• У списку видно регіон, чергу та поточну локацію віджета.")
-                Text("• Щоб застосувати новий вибір, натисніть «Зберегти».")
+                Text("• Параметри згруповано за локаціями, сповіщеннями та інформацією про застосунок.")
+                Text("• Оновлено вигляд налаштувань сповіщень.")
+                Text("• Меню вибору локації віджета використовує тему застосунку.")
             } },
             confirmButton = { TextButton(onClick = { picker = null }) { Text("Закрити") } })
     } else if (picker == "reminder") {
