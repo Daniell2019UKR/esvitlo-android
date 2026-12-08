@@ -266,12 +266,20 @@ private fun ScheduleScreen(
             delay(15000)
         }
     }
-    LaunchedEffect(refresh) { regions = withContext(Dispatchers.IO) { repository.regions() } }
+    LaunchedEffect(Unit) {
+        regions = withContext(Dispatchers.IO) { repository.cachedRegions() }
+        regions = withContext(Dispatchers.IO) { repository.regions() }
+    }
     val monitoredRegions = places.map { it.region }.distinct().sorted()
     LaunchedEffect(lifecycle, region, refresh, now.toLocalDate(), syncSeconds, onboarding, regionChosen, monitoredRegions) {
         loading = true
         if (onboarding && !regionChosen) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (download == null) {
+                download = withContext(Dispatchers.IO) {
+                    repository.cachedSchedule(region)?.let { Download(it.copy(stale = true), false) }
+                }
+            }
             while (true) {
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 download = withContext(Dispatchers.IO) { repository.schedule(region) }

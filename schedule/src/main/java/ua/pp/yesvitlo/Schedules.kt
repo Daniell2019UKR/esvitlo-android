@@ -45,6 +45,7 @@ data class Schedule(
 data class Download(val schedule: Schedule, val offline: Boolean, val retryAfterMillis: Long = 0)
 
 private class ScheduleRateLimited(val retryAfterMillis: Long) : IOException("HTTP 429")
+private class ApiHttpError(val status: Int) : IOException("HTTP $status")
 
 class ScheduleRepository(private val prefs: SharedPreferences) {
     private fun addressInput(region: String, city: String, street: String, house: String) =
@@ -55,12 +56,14 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
         check(body.optString("status") in setOf("ok", "not_found"))
         return body.getJSONArray("groups").items().filterIsInstance<String>()
     }
-    private fun request(path: String, input: JSONObject? = null): Pair<Int, JSONObject> {
+    private fun request(path: String, input: JSONObject? = null, etag: String? = null): Pair<Int, JSONObject> {
+        val isSchedule = path.startsWith("schedules?")
         val connection = URL("https://yesvitlo.pp.ua/api/v1/$path").openConnection() as HttpURLConnection
-        connection.connectTimeout = 7000
-        connection.readTimeout = 7000
+        connection.connectTimeout = if (isSchedule) 20_000 else 7_000
+        connection.readTimeout = if (isSchedule) 30_000 else 7_000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", "application/json")
+        if (etag != null) connection.setRequestProperty("If-None-Match", etag)
         return try {
             if (input != null) {
                 val payload = input.toString().toByteArray(Charsets.UTF_8)
@@ -71,6 +74,7 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
                 connection.outputStream.use { it.write(payload) }
             }
             val status = connection.responseCode
+            if (status == 304 && etag != null) return status to JSONObject()
             if (status == 429) {
                 val header = connection.getHeaderField("Retry-After")?.trim()
                 val retry = (header?.toLongOrNull() ?: header?.let {
@@ -81,7 +85,7 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
                 } ?: 60L).coerceIn(1, 3600)
                 throw ScheduleRateLimited(retry * 1000 + kotlin.random.Random.nextLong(250, 3001))
             }
-            if (status != 200 && status != 503) throw IOException("HTTP $status")
+            if (status != 200 && status != 503) throw ApiHttpError(status)
             val stream = if (status == 200) connection.inputStream else connection.errorStream
             val bytes = (stream ?: throw IOException("Empty response")).use {
                 val result = java.io.ByteArrayOutputStream()
@@ -94,7 +98,16 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
                 }
                 result.toByteArray()
             }
-            status to JSONObject(bytes.toString(Charsets.UTF_8))
+            val body = try {
+                JSONObject(bytes.toString(Charsets.UTF_8))
+            } catch (error: org.json.JSONException) {
+                if (!isSchedule) throw error
+                throw IOException("Incomplete schedule response", error)
+            }
+            if (isSchedule && status == 200) {
+                body.put("_etag", connection.getHeaderField("ETag"))
+            }
+            status to body
         } finally {
             connection.disconnect()
         }
@@ -122,7 +135,19 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
         val remaining = prefs.getLong("scheduleRetryUntil", 0) - System.currentTimeMillis()
         if (remaining in 1..3_604_000) return limited(remaining)
         return try {
-            val (status, json) = request("schedules?region=$region&include=previous")
+            val cached = prefs.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val saved = cached?.let { runCatching { parseSchedule(it) }.getOrNull() }
+            val etag = cached?.optString("_etag")?.takeIf { saved != null && it.isNotBlank() }
+            val path = "schedules?region=$region&include=previous"
+            val (status, json) = try {
+                request(path, etag = etag)
+            } catch (error: IOException) {
+                if (error is ScheduleRateLimited || (error is ApiHttpError && error.status < 500) ||
+                    (error is java.io.InterruptedIOException && error !is java.net.SocketTimeoutException) ||
+                    Thread.currentThread().isInterrupted) throw error
+                request(path, etag = etag)
+            }
+            if (status == 304 && saved != null) return Download(saved, false)
             require(json.getString("region") == region)
             val schedule = parseSchedule(json)
             if (status == 200) {
