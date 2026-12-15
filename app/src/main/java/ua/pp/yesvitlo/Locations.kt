@@ -6,17 +6,7 @@ import org.json.JSONObject
 
 internal data class Place(val id: String, val name: String, val region: String, val queue: String?, val alerts: Boolean,
                           val outageMinutes: List<Int>? = null, val restorationMinutes: List<Int>? = null,
-                          val address: PlaceAddress? = null) : java.io.Serializable
-
-internal data class PlaceAddress(val city: String = "", val street: String = "", val house: String = "") : java.io.Serializable {
-    val complete get() = city.isNotBlank() && street.isNotBlank() && house.isNotBlank()
-    val empty get() = city.isBlank() && street.isBlank() && house.isBlank()
-    fun trimmed() = PlaceAddress(city.trim(), street.trim(), house.trim())
-    fun json() = JSONObject().put("city", city).put("street", street).put("house", house)
-    override fun toString() = listOf(city, street, house).filter(String::isNotBlank).joinToString(", ")
-}
-
-internal fun JSONObject.placeAddress() = PlaceAddress(optString("city"), optString("street"), optString("house"))
+                          val noticeDistrict: String? = null) : java.io.Serializable
 
 internal fun SharedPreferences.places(): List<Place> {
     val raw = getString("places", null)
@@ -33,7 +23,7 @@ internal fun SharedPreferences.places(): List<Place> {
                 item.optString("outageMinutes", "").takeIf { it.isNotEmpty() }?.let(::parseReminderMinutes)
                     ?: item.optInt("reminderMinutes", -1).takeIf { it in 0..180 }?.let { parseReminderMinutes(it.toString()) },
                 item.optString("restorationMinutes", "").takeIf { it.isNotEmpty() }?.let(::parseReminderMinutes),
-                item.optJSONObject("address")?.placeAddress())
+                item.optString("noticeDistrict", "").takeIf(String::isNotBlank))
         }
     }.getOrDefault(emptyList())
 }
@@ -44,9 +34,16 @@ internal fun SharedPreferences.savePlaces(places: List<Place>) {
         .put("region", place.region).put("queue", place.queue.orEmpty()).put("alerts", place.alerts)
         .put("outageMinutes", place.outageMinutes?.reminderSettingText())
         .put("restorationMinutes", place.restorationMinutes?.reminderSettingText())
-        .put("address", place.address?.json()))
+        .put("noticeDistrict", place.noticeDistrict))
     edit().putString("places", array.toString()).apply()
 }
+
+private val districtSuffix = Regex("(ський|ського|ському|ським|ськім|ській|ську|ська|ської|ські|ських|цький|цького|цькому|цьким|цька|цької)$")
+private val districtWord = Regex("\\s+район(?:і|ах|у|ів|и)?$")
+
+internal fun districtKey(value: String): String = districtSuffix.replace(
+    districtWord.replace(value.trim().lowercase().replace('’', '\'').replace('ʼ', '\''), "")
+) { it.value.take(3) }
 
 internal fun SharedPreferences.widgetPlace(id: Int): Place? {
     val places = places()

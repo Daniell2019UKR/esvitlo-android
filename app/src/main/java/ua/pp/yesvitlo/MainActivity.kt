@@ -219,8 +219,6 @@ private fun ScheduleScreen(
     }
     BackHandler(allQueues) { allQueues = false }
     var notifications by remember { mutableStateOf(prefs.getBoolean(notificationSetting, false)) }
-    var setupAddressFields by rememberSaveable(region) { mutableStateOf(arrayListOf<String>()) }
-    val setupAddress = setupAddressFields.takeIf { it.size == 3 }?.let { PlaceAddress(it[0], it[1], it[2]) }
     var notificationModes by remember { mutableStateOf(NotificationType.entries.associateWith { prefs.notificationMode(it) }) }
     var notificationType by rememberSaveable { mutableStateOf<NotificationType?>(null) }
     var notificationHint by remember { mutableStateOf(false) }
@@ -388,7 +386,7 @@ private fun ScheduleScreen(
                 if (onboarding || settings) {
                     if (onboarding) {
                         Text("Налаштуймо єСвітло", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        Text("Оберіть регіон і чергу. За бажанням додайте адресу для пошуку черги.")
+                        Text("Оберіть регіон і чергу.")
                         FilledTonalButton(onClick = { picker = "region" }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (!regionChosen) "Обрати регіон" else "Регіон · $regionName")
                         }
@@ -414,27 +412,14 @@ private fun ScheduleScreen(
                             context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
                         }) { Text("Дозволити сповіщення в налаштуваннях Android") }
-                        if (regionChosen && regions.any { it.code == region && it.addressLookup }) {
-                            key(region) {
-                                PlaceAddressFields(Place("home", "Дім", region, group, notifications,
-                                    address = setupAddress),
-                                    regions.find { it.code == region }, repository, groups) { draft ->
-                                    group = draft.queue
-                                    val address = draft.address ?: PlaceAddress()
-                                    setupAddressFields = arrayListOf(address.city, address.street, address.house)
-                                }
-                            }
-                        }
                         Button(onClick = {
-                            val home = Place("home", "Дім", region, group, notifications,
-                                address = setupAddress?.trimmed()?.takeIf { it.complete })
+                            val home = Place("home", "Дім", region, group, notifications)
                             selectPlace(home)
                             prefs.edit().putBoolean("setupComplete", true).apply()
                             persistPlaces(listOf(home) + places.filterNot { it.id == home.id })
                             onboarding = false
                         }, modifier = Modifier.fillMaxWidth(),
-                            enabled = regionChosen && setupAddress?.let { it.empty || it.complete } != false &&
-                                (group != null || setupAddress?.complete == true || !loading && groups.isEmpty())) {
+                            enabled = regionChosen && (group != null || !loading && groups.isEmpty())) {
                             Text(if (group != null || !regionChosen) "Почати" else "Продовжити без черги")
                         }
                     } else AnimatedContent(
@@ -470,7 +455,7 @@ private fun ScheduleScreen(
                                             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                                             val name = regions.find { it.code == place.region }?.name ?: place.region
                                             val queue = place.queue?.let { "Черга $it" } ?: "Чергу не вибрано"
-                                            val summary = listOfNotNull(name, queue, place.address?.toString()).joinToString(" · ")
+                                            val summary = listOfNotNull(name, queue).joinToString(" · ")
                                             SettingsRow(
                                                 place.name, if (place.id == activePlace) "Активна локація · $summary" else summary,
                                                 R.drawable.ic_settings_location,

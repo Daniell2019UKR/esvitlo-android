@@ -11,6 +11,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
 import androidx.work.*
 
 fun pushConfigured(context: Context) = FirebaseApp.getApps(context).isNotEmpty()
@@ -83,9 +84,19 @@ class PushService : FirebaseMessagingService() {
         }
         if ((type == "schedule" || type == "publication" || group == null) &&
             matching.any { prefs.hasReminders(it) }) syncBackground(this, refresh = true)
+        val affectedKeys = message.data["districts"]?.let { raw ->
+            runCatching {
+                val districts = JSONArray(raw)
+                (0 until districts.length()).map { districtKey(districts.getString(it)) }.toSet()
+            }.getOrNull()
+        }.orEmpty()
+        val place = matching.firstOrNull { candidate ->
+            group != null || affectedKeys.isEmpty() ||
+                candidate.noticeDistrict?.let { districtKey(it) in affectedKeys } != false
+        } ?: return
         val channel = manager.channelFor(prefs.notificationMode(type)) ?: return
         val open = PendingIntent.getActivity(this, (region + group).hashCode(), Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("place", matching.first().id),
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("place", place.id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify("$region:$group:$type", 0, Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_svitlo_mark).setContentTitle(message.data["title"] ?: "єСвітло")

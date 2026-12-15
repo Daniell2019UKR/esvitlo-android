@@ -14,7 +14,7 @@ import java.util.Locale
 
 val kyiv: ZoneId = runCatching { ZoneId.of("Europe/Kyiv") }.getOrElse { ZoneId.of("Europe/Kiev") }
 fun clock(minute: Int) = "%02d:%02d".format(Locale.ROOT, minute / 60, minute % 60)
-data class Region(val code: String, val name: String, val source: String?, val addressLookup: Boolean = false)
+data class Region(val code: String, val name: String, val source: String?)
 enum class Power { ON, OFF, UNKNOWN }
 data class Interval(val start: Int, val end: Int, val power: Power)
 data class Day(val date: LocalDate, val groups: Map<String, List<Interval>>)
@@ -35,7 +35,8 @@ data class Schedule(
     val days: List<Day>, val updated: String?, val stale: Boolean,
     val retained: Set<String>, val notice: String?, val noticeStale: Boolean,
     val noticeKnown: Boolean = false, val noticeKind: String? = null,
-    val previousDays: List<Day> = emptyList()
+    val previousDays: List<Day> = emptyList(),
+    val noticeDistricts: List<String> = emptyList()
 ) {
     val groups: List<String> get() = days.flatMap { it.groups.keys }.distinct().sortedWith(
         compareBy({ it.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE },
@@ -48,15 +49,7 @@ private class ScheduleRateLimited(val retryAfterMillis: Long) : IOException("HTT
 private class ApiHttpError(val status: Int) : IOException("HTTP $status")
 
 class ScheduleRepository(private val prefs: SharedPreferences) {
-    private fun addressInput(region: String, city: String, street: String, house: String) =
-        JSONObject().put("region", region).put("city", city.trim()).put("street", street.trim()).put("house", house.trim())
-
-    fun addressQueues(region: String, city: String, street: String, house: String): List<String> {
-        val (_, body) = request("address-queue", addressInput(region, city, street, house))
-        check(body.optString("status") in setOf("ok", "not_found"))
-        return body.getJSONArray("groups").items().filterIsInstance<String>()
-    }
-    private fun request(path: String, input: JSONObject? = null, etag: String? = null): Pair<Int, JSONObject> {
+    private fun request(path: String, etag: String? = null): Pair<Int, JSONObject> {
         val isSchedule = path.startsWith("schedules?")
         val connection = URL("https://yesvitlo.pp.ua/api/v1/$path").openConnection() as HttpURLConnection
         connection.connectTimeout = if (isSchedule) 20_000 else 7_000
@@ -65,14 +58,6 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
         connection.setRequestProperty("Accept", "application/json")
         if (etag != null) connection.setRequestProperty("If-None-Match", etag)
         return try {
-            if (input != null) {
-                val payload = input.toString().toByteArray(Charsets.UTF_8)
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.setFixedLengthStreamingMode(payload.size)
-                connection.outputStream.use { it.write(payload) }
-            }
             val status = connection.responseCode
             if (status == 304 && etag != null) return status to JSONObject()
             if (status == 429) {
@@ -171,7 +156,7 @@ private fun JSONArray.items() = (0 until length()).map { get(it) }
 private fun JSONObject.string(key: String) = if (isNull(key)) null else getString(key)
 private fun parseRegions(json: JSONObject) = json.getJSONArray("regions").items().map {
     it as JSONObject
-    Region(it.getString("code"), it.getString("name"), it.string("source"), it.optBoolean("addressLookup"))
+    Region(it.getString("code"), it.getString("name"), it.string("source"))
 }.filter { it.code.matches(Regex("[a-z][a-z0-9-]{0,47}")) }
 
 private fun parseDays(days: JSONArray?) = days?.items().orEmpty().map { raw ->
@@ -214,7 +199,8 @@ fun parseSchedule(json: JSONObject): Schedule {
         alert?.takeIf { it.optBoolean("active") }?.let {
             it.string("message") ?: "Оператор повідомив про відключення."
         }, alert?.optBoolean("stale") == true, alert?.opt("active") is Boolean, alert?.string("kind"),
-        runCatching { parseDays(json.optJSONArray("previousDays")) }.getOrDefault(emptyList()))
+        runCatching { parseDays(json.optJSONArray("previousDays")) }.getOrDefault(emptyList()),
+        alert?.optJSONArray("districts")?.items().orEmpty().filterIsInstance<String>())
 }
 
 private fun minutes(value: String): Int {
