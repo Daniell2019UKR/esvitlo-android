@@ -10,7 +10,7 @@ internal enum class NotificationMode(val label: String) {
 
 internal enum class NotificationType(val key: String, val label: String) {
     SCHEDULE("schedule", "Зміни графіка"),
-    PUBLICATION("publication", "Новий графік на завтра"),
+    PUBLICATION("publication", "Новий графік"),
     UNPLANNED("unplanned", "Аварійні відключення"),
     EMERGENCY("emergency", "Екстрені відключення"),
     CLEARANCE("clearance", "Зняття попередження"),

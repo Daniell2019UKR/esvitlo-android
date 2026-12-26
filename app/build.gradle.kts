@@ -13,8 +13,8 @@ android {
         applicationId = "ua.pp.yesvitlo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.9.7"
+        versionCode = 27
+        versionName = "1.9.8"
     }
     flavorDimensions += "distribution"
     productFlavors {
@@ -42,6 +42,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(project(":schedule"))
     constraints {
         implementation("androidx.fragment:fragment:1.8.9") {

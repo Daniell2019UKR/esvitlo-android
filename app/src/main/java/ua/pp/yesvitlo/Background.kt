@@ -74,19 +74,20 @@ fun applyDownload(context: Context, region: String, download: Download) {
     if (!schedule.stale) for (group in groups) {
         for (day in schedule.days.filter { it.date in now..now.plusDays(1) && it.date.toString() !in schedule.retained }) {
             val intervals = day.groups[group] ?: continue
+            if (intervals.none { it.power != Power.UNKNOWN }) continue
             val key = "seen:$region:$group:${day.date.toEpochDay() % 2}"
             val signature = "${day.date}:${intervals.joinToString()}"
             val previous = prefs.getString(key, null)
-            if (previous != signature && (previous?.startsWith("${day.date}:") == true ||
-                        day.date > now && prefs.getString("baseline:$region:$group", null) == now.toString())) {
-                val updated = previous?.startsWith("${day.date}:") == true
-                val type = if (updated) "schedule" else "publication"
-                val action = if (updated) "Оновлено" else "Додано"
+            val type = scheduleChangeType(previous, signature, day.date.toString(), prefs.contains("baseline:$region:$group"))
+            if (type != null) {
+                val action = if (type == "schedule") "Оновлено" else "Додано"
                 changes += type to "Черга $group · $action графік на ${day.date.format(notificationDate)}"
             }
             edit.putString(key, signature)
         }
-        edit.putString("baseline:$region:$group", now.toString())
+    }
+    if (!schedule.stale || schedule.days.none { it.date in now..now.plusDays(1) }) {
+        for (group in groups) edit.putString("baseline:$region:$group", now.toString())
     }
     if (schedule.noticeKnown && !schedule.noticeStale) {
         val normalized = schedule.notice.orEmpty().replace(Regex("\\s+"), " ").trim()
@@ -110,6 +111,12 @@ fun applyDownload(context: Context, region: String, download: Download) {
             .setContentText(events.first()).setStyle(Notification.BigTextStyle().bigText(events.joinToString("\n")))
             .setAutoCancel(true).setContentIntent(openApp(context)).build())
     }
+}
+
+internal fun scheduleChangeType(previous: String?, signature: String, date: String, hasBaseline: Boolean): String? {
+    if (previous == signature) return null
+    if (previous?.startsWith("$date:") == true) return "schedule"
+    return if (hasBaseline) "publication" else null
 }
 
 private val notificationDate = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")
