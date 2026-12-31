@@ -338,6 +338,7 @@ private fun ScheduleScreen(
             tomorrow = queuesTomorrow,
             loading = loading,
             offline = download?.offline == true,
+            availabilityMessage = download?.availabilityMessage(queuesDate),
             cached = download?.offline == true || schedule?.stale == true ||
                 queuesDate.toString() in schedule?.retained.orEmpty(),
             onDayChange = { queuesTomorrow = it },
@@ -583,9 +584,13 @@ private fun ScheduleScreen(
                             if ((download?.retryAfterMillis ?: 0) > 0)
                                 Text("Сервер просить зачекати. Повторимо перевірку автоматично.", color = colors.onSurfaceVariant)
                             if (cached && intervals != null) Text("Збережений графік · актуальність не підтверджено", color = colors.onSurfaceVariant)
+                            val availability = download?.availabilityMessage(date)
+                            if (intervals != null && availability != null)
+                                Text(availability, color = colors.onSurfaceVariant)
                             if (intervals == null) {
                                 Text(when {
                                     loading -> "Завантажуємо графік…"
+                                    availability != null -> availability
                                     group == null -> "Оберіть чергу в параметрах, щоб бачити її графік."
                                     download?.offline == true -> "Немає зв’язку. На цю дату графік не збережено."
                                     else -> "На цю дату графік для вибраної черги наразі недоступний."

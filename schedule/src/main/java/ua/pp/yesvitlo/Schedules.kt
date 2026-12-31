@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -36,7 +37,9 @@ data class Schedule(
     val retained: Set<String>, val notice: String?, val noticeStale: Boolean,
     val noticeKnown: Boolean = false, val noticeKind: String? = null,
     val previousDays: List<Day> = emptyList(),
-    val noticeDistricts: List<String> = emptyList()
+    val noticeDistricts: List<String> = emptyList(),
+    val unpublishedDate: LocalDate? = null,
+    val sourceError: String? = null
 ) {
     val groups: List<String> get() = days.flatMap { it.groups.keys }.distinct().sortedWith(
         compareBy({ it.substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE },
@@ -44,6 +47,13 @@ data class Schedule(
     )
 }
 data class Download(val schedule: Schedule, val offline: Boolean, val retryAfterMillis: Long = 0)
+
+fun Download.availabilityMessage(date: LocalDate): String? {
+    if (offline || retryAfterMillis > 0) return null
+    return schedule.sourceError ?: if (schedule.unpublishedDate == date) {
+        "ДТЕК ще не опублікував графік на сьогодні."
+    } else null
+}
 
 private class ScheduleRateLimited(val retryAfterMillis: Long) : IOException("HTTP 429")
 private class ApiHttpError(val status: Int) : IOException("HTTP $status")
@@ -141,7 +151,8 @@ class ScheduleRepository(private val prefs: SharedPreferences) {
             } else {
                 val saved = cachedSchedule(region)
                 Download(schedule.copy(days = saved?.days.orEmpty(), updated = saved?.updated, stale = true,
-                    previousDays = saved?.previousDays.orEmpty()), false)
+                    previousDays = saved?.previousDays.orEmpty(), unpublishedDate = null,
+                    sourceError = "Сервіс графіків тимчасово недоступний."), false)
             }
         } catch (error: ScheduleRateLimited) {
             prefs.edit().putLong("scheduleRetryUntil", System.currentTimeMillis() + error.retryAfterMillis).apply()
@@ -194,13 +205,17 @@ private fun parseDays(days: JSONArray?) = days?.items().orEmpty().map { raw ->
 fun parseSchedule(json: JSONObject): Schedule {
     val days = parseDays(json.optJSONArray("days"))
     val alert = json.optJSONObject("emergency")
+    val unpublishedDate = json.string("checkedAt")?.takeIf { json.optString("scheduleStatus") == "unpublished" }
+        ?.let { runCatching { Instant.parse(it).atZone(kyiv).toLocalDate() }.getOrNull() }
     return Schedule(days, json.string("generatedAt"), json.optBoolean("stale"),
         json.optJSONArray("retainedDates")?.items().orEmpty().map { it.toString() }.toSet(),
         alert?.takeIf { it.optBoolean("active") }?.let {
             it.string("message") ?: "Оператор повідомив про відключення."
         }, alert?.optBoolean("stale") == true, alert?.opt("active") is Boolean, alert?.string("kind"),
         runCatching { parseDays(json.optJSONArray("previousDays")) }.getOrDefault(emptyList()),
-        alert?.optJSONArray("districts")?.items().orEmpty().filterIsInstance<String>())
+        alert?.optJSONArray("districts")?.items().orEmpty().filterIsInstance<String>(),
+        unpublishedDate = unpublishedDate,
+        sourceError = (json.opt("error") as? String)?.takeIf(String::isNotBlank))
 }
 
 private fun minutes(value: String): Int {

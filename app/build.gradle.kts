@@ -13,8 +13,8 @@ android {
         applicationId = "ua.pp.yesvitlo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.9.8"
+        versionCode = 28
+        versionName = "1.9.9"
     }
     flavorDimensions += "distribution"
     productFlavors {

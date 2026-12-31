@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun AllQueuesScreen(
     regionName: String, date: String, day: Day?, groups: List<String>, selected: String?,
-    tomorrow: Boolean, loading: Boolean, offline: Boolean, cached: Boolean,
+    tomorrow: Boolean, loading: Boolean, offline: Boolean, availabilityMessage: String?, cached: Boolean,
     onDayChange: (Boolean) -> Unit, onBack: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -49,6 +49,8 @@ internal fun AllQueuesScreen(
                             Text("Збережений графік · актуальність не підтверджено",
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
+                        if (day != null && day.groups.isNotEmpty() && availabilityMessage != null)
+                            Text(availabilityMessage, color = colors.onSurfaceVariant)
                     }
                 }
                 if (day == null || day.groups.isEmpty()) {
@@ -56,6 +58,7 @@ internal fun AllQueuesScreen(
                         Text(when {
                             loading -> "Завантажуємо графік…"
                             offline -> "Немає зв’язку. На цю дату графік не збережено."
+                            availabilityMessage != null -> availabilityMessage
                             else -> "На цю дату графік ще недоступний."
                         }, Modifier.padding(vertical = 12.dp))
                     }
